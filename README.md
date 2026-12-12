@@ -1,4 +1,4 @@
-# paseo-usage
+# paseo-usg
 
 Paseo 插件：为 Factory（Droid）提供用量来源，在 Paseo 的用量面板中显示 5 小时、每周、每月三个窗口的剩余额度。数据来源与 deck 的 Droid 用量一致（`https://api.factory.ai/api/billing/limits`）。
 
