@@ -1,6 +1,6 @@
 {
-  "id": "factory-usage-source",
-  "name": "Factory Usage",
+  "id": "paseo-usg",
+  "name": "paseo-usg",
   "description": "Show Factory (Droid) 5-hour, weekly and monthly usage in Paseo.",
   "icon": "assets/icon.png",
   "requirements": {

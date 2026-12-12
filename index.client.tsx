@@ -106,8 +106,8 @@ function UsageSidebarItem(props: PluginSidebarItemProps) {
 
 export default function contribute(client: PluginClientContext) {
   const remove = client.addSidebarFooterItem({
-    id: "factory-usage",
-    title: "Factory usage",
+    id: "paseo-usg",
+    title: "paseo-usg",
     Component: UsageSidebarItem,
   });
   return () => remove();

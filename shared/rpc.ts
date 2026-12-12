@@ -19,7 +19,7 @@ const snapshotSchema = z.object({
 export type UsageSnapshot = z.infer<typeof snapshotSchema>;
 
 export const usageRpc = defineRpc({
-  name: "factory-usage.get",
+  name: "paseo-usg.get",
   input: z.object({}),
   output: snapshotSchema,
 });
