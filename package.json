@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Paseo plugin: Factory (Droid) usage source for Paseo usage display",
+  "description": "Paseo plugin: usage page for Codex, Droid, Antigravity and WorkBuddy, plus a Factory usage source",
   "scripts": {
     "typecheck": "tsc --noEmit"
   },

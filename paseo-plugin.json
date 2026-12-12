@@ -1,7 +1,7 @@
 {
   "id": "paseo-usg",
   "name": "paseo-usg",
-  "description": "Show Factory (Droid) 5-hour, weekly and monthly usage in Paseo.",
+  "description": "在侧边栏新增“用量”页，集中显示 Codex、Droid、Antigravity、WorkBuddy 的订阅用量，并为 Factory 注册 Paseo 用量来源。",
   "icon": "assets/icon.png",
   "requirements": {
     "paseo": ">=0.16.0"
