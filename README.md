@@ -15,7 +15,11 @@ Paseo 已内置 Codex、Claude 等用量来源，所以这里只补 Factory。
 ## 安装
 
 ```powershell
-paseo plugin install directory:I:\code\github\paseo-usg
+# 从 GitHub 安装
+paseo plugin install git:h1048576/paseo-usg
+
+# 或从本地目录安装
+paseo plugin install I:\code\github\paseo-usg
 ```
 
 也可以在 `config.json` 的 `plugins` 中添加：
