@@ -10,7 +10,6 @@ import type {
   UsageWindow,
 } from "@getpaseo/plugin/server/usage";
 import type { UsageInput } from "../shared/input.js";
-import type { UsageSnapshot } from "../shared/rpc.js";
 
 const LIMITS_URL = "https://api.factory.ai/api/billing/limits";
 const KEY_NAME = "FACTORY_API_KEY";
@@ -143,51 +142,6 @@ function toWindow(
     resetsAt: end && !Number.isNaN(end.getTime()) ? end.toISOString() : null,
     tone: usedPct > 90 ? "danger" : usedPct >= 70 ? "warning" : "ok",
   };
-}
-
-const SNAPSHOT_TTL_MS = 30_000;
-let cached: { at: number; snapshot: UsageSnapshot } | null = null;
-
-/** What the sidebar shows: the first Factory key found, cached so several clients do not each hit the API. */
-export async function loadSnapshot(): Promise<UsageSnapshot> {
-  if (cached && Date.now() - cached.at < SNAPSHOT_TTL_MS) return cached.snapshot;
-  let snapshot: UsageSnapshot;
-  try {
-    const [account] = await discover();
-    if (!account) {
-      snapshot = { status: "no-key", message: "No FACTORY_API_KEY found", windows: [] };
-    } else {
-      const report = await fetchUsage(account.input as UsageInput);
-      if (report.status === "available") {
-        snapshot = {
-          status: "ok",
-          windows: report.windows.flatMap((window) =>
-            typeof window.usedPct === "number"
-              ? [
-                  {
-                    id: window.id,
-                    label: window.label,
-                    shortLabel: window.shortLabel ?? window.label,
-                    usedPct: window.usedPct,
-                    remainingPct: window.remainingPct ?? 100 - window.usedPct,
-                    resetsAt: window.resetsAt ?? null,
-                  },
-                ]
-              : [],
-          ),
-        };
-      } else if (report.status === "unavailable" && report.problem.kind === "rejected") {
-        snapshot = { status: "rejected", message: "Factory API key was rejected", windows: [] };
-      } else {
-        snapshot = { status: "error", message: "No usage data", windows: [] };
-      }
-    }
-  } catch (error) {
-    snapshot = { status: "error", message: error instanceof Error ? error.message : String(error), windows: [] };
-  }
-  // A failure is not cached, so the next poll retries at once.
-  if (snapshot.status === "ok") cached = { at: Date.now(), snapshot };
-  return snapshot;
 }
 
 export async function fetchUsage(

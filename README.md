@@ -34,11 +34,20 @@ paseo plugin install I:\code\github\paseo-usg
 
 修改后执行 `paseo plugin reload paseo-usg` 或重启 daemon。
 
-## 侧边栏
+## 用量页
 
-插件在侧边栏底部添加一行 `Factory 5h 83% | wk 62%`（剩余额度，每分钟刷新）。点击后弹出详情：三个窗口的剩余百分比、进度条和重置时间。
+插件在侧边栏顶部菜单区添加“用量”，点击后在右侧打开用量页，内容与 deck 的用量页一致，每个来源一个分区，带“刷新”，页面另有“刷新全部”：
 
-侧边栏数据由插件自己的 RPC `paseo-usg.get` 提供（服务端缓存 30 秒），不依赖 `daemon.usage.enabled`。
+| 来源 | 数据来源 |
+| --- | --- |
+| Codex | `~/.codex/auth.json` 的 ChatGPT 登录 + `chatgpt.com/backend-api/wham/usage`；接口不可用时读最近的会话记录（标注“会话记录”） |
+| Droid | Factory `api.factory.ai/api/billing/limits`，5 小时 / 7 天 / 月度 |
+| Antigravity | 执行 `agy usage --json`（需 `agy` 在 PATH 中） |
+| WorkBuddy | CodeBuddy 登录信息 + 积分接口，今日与月度积分 |
+
+打开页面时查询一次，之后每 5 分钟自动刷新（仅工作日 08:00-22:00，与 deck 相同）。
+
+用量页的数据由插件自己的 RPC `paseo-usg.usage` 提供，不依赖 `daemon.usage.enabled`。
 
 ## 行为
 

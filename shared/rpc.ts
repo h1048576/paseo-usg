@@ -1,25 +1,28 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-const windowSchema = z.object({
-  id: z.string(),
+export const SOURCES = ["codex", "droid", "antigravity", "workbuddy"] as const;
+export type SourceId = (typeof SOURCES)[number];
+
+const rowSchema = z.object({
   label: z.string(),
-  shortLabel: z.string(),
-  usedPct: z.number(),
-  remainingPct: z.number(),
-  resetsAt: z.string().nullable(),
+  value: z.string(),
+  detail: z.string().optional(),
+  /** 0-100, fill of the progress bar. */
+  percent: z.number().nullable().optional(),
+  level: z.enum(["ok", "warning", "danger"]).optional(),
 });
 
-const snapshotSchema = z.object({
-  status: z.enum(["ok", "no-key", "rejected", "error"]),
-  message: z.string().optional(),
-  windows: z.array(windowSchema),
+const resultSchema = z.object({
+  error: z.string(),
+  rows: z.array(rowSchema),
 });
 
-export type UsageSnapshot = z.infer<typeof snapshotSchema>;
+export type UsageRow = z.infer<typeof rowSchema>;
+export type SourceResult = z.infer<typeof resultSchema>;
 
 export const usageRpc = defineRpc({
-  name: "paseo-usg.get",
-  input: z.object({}),
-  output: snapshotSchema,
+  name: "paseo-usg.usage",
+  input: z.object({ source: z.enum(SOURCES) }),
+  output: resultSchema,
 });
