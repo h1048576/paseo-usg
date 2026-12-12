@@ -34,6 +34,12 @@ paseo plugin install I:\code\github\paseo-usg
 
 修改后执行 `paseo plugin reload factory-usage-source` 或重启 daemon。
 
+## 侧边栏
+
+插件在侧边栏底部添加一行 `Factory 5h 83% | wk 62%`（剩余额度，每分钟刷新）。点击后弹出详情：三个窗口的剩余百分比、进度条和重置时间。
+
+侧边栏数据由插件自己的 RPC `factory-usage.get` 提供（服务端缓存 30 秒），不依赖 `daemon.usage.enabled`。
+
 ## 行为
 
 - 窗口：`5h`、`wk`（5 小时与每周默认进入摘要），`mo`（每月）。
