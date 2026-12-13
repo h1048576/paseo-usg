@@ -150,7 +150,32 @@ export async function fetchUsage(
 ): Promise<UsageReport> {
   const token = await readToken(input);
   if (!token) throw new Error("Factory API key no longer exists");
+  return fetchApi === fetch ? requestUsage(token) : queryLimits(token, fetchApi);
+}
 
+/** The page needs only the first account, in the same order as discoverFromStores. */
+export async function fetchFirstUsage(): Promise<UsageReport | undefined> {
+  const token = process.env[KEY_NAME]?.trim();
+  if (token) return requestUsage(token);
+  for (const env of (await readProviderEnvs()).values()) {
+    const key = findKey(env);
+    if (key) return requestUsage(key);
+  }
+}
+
+// The native usage panel and the plugin page may refresh the same account together.
+const pending = new Map<string, Promise<UsageReport>>();
+
+function requestUsage(token: string): Promise<UsageReport> {
+  const key = createHash("sha256").update(token).digest("hex");
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const request = queryLimits(token, fetch).finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
+}
+
+async function queryLimits(token: string, fetchApi: typeof fetch): Promise<UsageReport> {
   const res = await fetchApi(LIMITS_URL, {
     signal: AbortSignal.timeout(15_000),
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },

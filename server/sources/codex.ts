@@ -101,49 +101,83 @@ async function fetchUsage(auth: Auth): Promise<{ items: UsageItem[] } | { messag
   return items.length > 0 ? { items } : { message: "当前 Codex 账号暂无用量数据" };
 }
 
-async function listRollouts(dir: string, found: Array<{ path: string; time: number }> = []) {
-  let entries;
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return found;
-  }
-  for (const entry of entries) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await listRollouts(path, found);
-    } else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) {
+/** Keep the five newest files across all days, including resumed older sessions. */
+async function recentRollouts(root: string) {
+  const newest: Array<{ path: string; time: number }> = [];
+  const batch: string[] = [];
+  async function flush() {
+    const files = await Promise.all(batch.splice(0).map(async (path) => {
       const info = await fs.stat(path).catch(() => null);
-      if (info) found.push({ path, time: info.mtimeMs });
+      return info && { path, time: info.mtimeMs };
+    }));
+    for (const file of files) {
+      if (!file || (newest.length === 5 && file.time <= newest[4]!.time)) continue;
+      newest.push(file);
+      newest.sort((a, b) => b.time - a.time);
+      if (newest.length > 5) newest.pop();
     }
   }
-  return found;
+  async function visit(dir: string) {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        await visit(join(dir, entry.name));
+      } else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) {
+        batch.push(join(dir, entry.name));
+        if (batch.length === 16) await flush();
+      }
+    }
+  }
+  await visit(root);
+  if (batch.length) await flush();
+  return newest;
 }
 
-/** The last lines of a file that fit in `limit` bytes, newest first. */
-async function tailLines(path: string, limit: number): Promise<string[]> {
+const RATE_LIMITS = Buffer.from('"rate_limits"');
+
+/** Read backwards until a usable quota is found. Keep split UTF-8 lines as bytes. */
+async function* quotaLines(path: string) {
   const handle = await fs.open(path, "r").catch(() => null);
-  if (!handle) return [];
+  if (!handle) return;
   try {
     const { size } = await handle.stat();
-    const offset = Math.max(0, size - limit);
-    const buffer = Buffer.alloc(size - offset);
-    await handle.read(buffer, 0, buffer.length, offset);
-    const lines = buffer.toString("utf8").split("\n");
-    if (offset > 0) lines.shift();
-    return lines.reverse();
+    const start = Math.max(0, size - TAIL_BYTES);
+    let end = size;
+    const pieces: Buffer[] = [];
+    while (end > start) {
+      const length = Math.min(end - start, 64 * 1024);
+      const chunk = Buffer.allocUnsafe(length);
+      end -= length;
+      const { bytesRead } = await handle.read(chunk, 0, length, end);
+      if (bytesRead !== length) return;
+      let right = length;
+      while (right > 0) {
+        const newline = chunk.lastIndexOf(10, right - 1);
+        const part = chunk.subarray(newline + 1, right);
+        if (newline < 0) {
+          pieces.push(part);
+          break;
+        }
+        const line = pieces.length ? Buffer.concat([part, ...pieces.reverse()]) : part;
+        pieces.length = 0;
+        if (line.includes(RATE_LIMITS)) yield line.toString("utf8");
+        right = newline;
+      }
+    }
+    if (start === 0 && pieces.length) {
+      const first = Buffer.concat(pieces.reverse());
+      if (first.includes(RATE_LIMITS)) yield first.toString("utf8");
+    }
   } finally {
     await handle.close();
   }
 }
-
 /** The quota Codex last wrote to its session log: offline, but only as fresh as the last conversation. */
 async function readSessionUsage(home: string): Promise<UsageItem[]> {
-  const files = (await listRollouts(join(home, "sessions"))).sort((a, b) => b.time - a.time).slice(0, 5);
+  const files = await recentRollouts(join(home, "sessions"));
   type Limit = { used_percent?: unknown; window_minutes?: unknown; resets_at?: unknown } | null | undefined;
   for (const file of files) {
-    for (const line of await tailLines(file.path, TAIL_BYTES)) {
-      if (!line.includes('"rate_limits"')) continue;
+    for await (const line of quotaLines(file.path)) {
       let limits: { primary?: Limit; secondary?: Limit } | undefined;
       try {
         limits = (JSON.parse(line) as { payload?: { rate_limits?: typeof limits } }).payload?.rate_limits;

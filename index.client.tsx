@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
@@ -46,18 +46,18 @@ function useUsage() {
   }, []);
 
   const load = useCallback(
-    (source: SourceId) => {
+    async (source: SourceId) => {
       if (busy.current[source]) return;
       busy.current[source] = true;
       patch(source, { loading: true });
-      callRef
-        .current({ source })
-        .then((data) => patch(source, { data, error: data.error }))
-        .catch(() => patch(source, { error: "请求失败，请稍后重试" }))
-        .finally(() => {
-          busy.current[source] = false;
-          patch(source, { loading: false });
-        });
+      try {
+        const data = await callRef.current({ source });
+        patch(source, { data, error: data.error, loading: false });
+      } catch {
+        patch(source, { error: "请求失败，请稍后重试", loading: false });
+      } finally {
+        busy.current[source] = false;
+      }
     },
     [patch],
   );
@@ -112,7 +112,7 @@ function UsageRowView(props: { colors: Colors; row: UsageRow }) {
   );
 }
 
-function SourceSection(props: { colors: Colors; source: SourceId; state: SourceState; onRefresh(): void }) {
+const SourceSection = memo(function SourceSection(props: { colors: Colors; source: SourceId; state: SourceState; onRefresh(source: SourceId): void }) {
   const { colors, source, state } = props;
   const name = SOURCE_NAMES[source];
   const note = (text: string, color: string) => (
@@ -123,7 +123,7 @@ function SourceSection(props: { colors: Colors; source: SourceId; state: SourceS
   return (
     <SettingsSection
       title={name}
-      trailing={<RefreshButton colors={colors} loading={state.loading} label="刷新" onPress={props.onRefresh} />}
+      trailing={<RefreshButton colors={colors} loading={state.loading} label="刷新" onPress={() => props.onRefresh(source)} />}
     >
       <SettingsCard>
         {state.error
@@ -136,7 +136,7 @@ function SourceSection(props: { colors: Colors; source: SourceId; state: SourceS
       </SettingsCard>
     </SettingsSection>
   );
-}
+});
 
 function UsageScreen(props: PluginScreenProps) {
   const { colors } = props.theme;
@@ -148,7 +148,7 @@ function UsageScreen(props: PluginScreenProps) {
         <RefreshButton colors={colors} loading={loading} label="刷新全部" onPress={loadAll} />
       </View>
       {SOURCES.map((source) => (
-        <SourceSection key={source} colors={colors} source={source} state={states[source]} onRefresh={() => load(source)} />
+        <SourceSection key={source} colors={colors} source={source} state={states[source]} onRefresh={load} />
       ))}
     </ScrollView>
   );

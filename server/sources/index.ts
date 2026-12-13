@@ -12,11 +12,18 @@ const LOADERS: Record<SourceId, () => Promise<SourceResult>> = {
   workbuddy: loadWorkbuddy,
 };
 
-export async function loadSource(source: SourceId): Promise<SourceResult> {
-  try {
-    return await LOADERS[source]();
-  } catch (error) {
-    console.warn("[paseo-usg]", source, error);
-    return failure("用量查询失败");
-  }
+// Only share concurrent requests. A later manual refresh always reads fresh data.
+const pending = new Map<SourceId, Promise<SourceResult>>();
+
+export function loadSource(source: SourceId): Promise<SourceResult> {
+  const existing = pending.get(source);
+  if (existing) return existing;
+  const request = LOADERS[source]()
+    .catch((error) => {
+      console.warn("[paseo-usg]", source, error);
+      return failure("用量查询失败");
+    })
+    .finally(() => pending.delete(source));
+  pending.set(source, request);
+  return request;
 }

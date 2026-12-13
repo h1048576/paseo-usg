@@ -64,6 +64,8 @@ export async function loadWorkbuddy(): Promise<SourceResult> {
     "x-enterprise-id": enterpriseId,
     "Content-Type": "application/json",
   };
+  // 两个接口相互独立，今日积分查询失败时仍然展示月度积分。
+  const todayRequest = loadToday(headers);
   let result;
   try {
     result = await post(USAGE_URL, headers, {});
@@ -77,7 +79,7 @@ export async function loadWorkbuddy(): Promise<SourceResult> {
   const limit = credits(result.data.limitNum);
   if (used === null || limit === null) return failure("积分接口返回的数据格式异常");
 
-  const today = await loadToday(headers);
+  const today = await todayRequest;
   const percent = limit > 0 ? (used / limit) * 100 : null;
   const rows: UsageRow[] = [
     { label: "今日", value: /^\d+$/.test(today) ? `${today} 已用` : today },
