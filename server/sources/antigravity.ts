@@ -1,15 +1,45 @@
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { SourceResult } from "../../shared/rpc.js";
 import { failure, formatLocal, rowsFromItems, type UsageItem } from "./common.js";
-
-const execFileAsync = promisify(execFile);
 
 interface Bucket {
   name?: string;
   window?: string;
   remaining_fraction?: number | null;
   reset_time?: string;
+}
+
+type Group = { name?: string; buckets?: Bucket[] };
+
+function parseUsage(stdout: string) {
+  return JSON.parse(stdout) as { status?: string; command?: { name?: string; data?: { groups?: Group[] } } };
+}
+
+function queryUsage(): Promise<Group[]> {
+  return new Promise((resolve, reject) => {
+    const child = execFile("agy", ["usage", "--json"], {
+      timeout: 20_000, windowsHide: true, maxBuffer: 4 << 20,
+    }, (error, stdout) => {
+      if (error) return reject(error);
+      try {
+        resolve(parseUsage(stdout).command?.data?.groups ?? []);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    // agy can spend another second shutting down after printing a complete
+    // success response. For split output, let execFile assemble the full JSON.
+    child.stdout?.once("data", (chunk) => {
+      try {
+        const { status, command } = parseUsage(chunk.toString());
+        if (status === "SUCCESS" && command?.name === "usage" && command.data?.groups?.length) {
+          resolve(command.data.groups);
+        }
+      } catch {
+        // A partial first chunk is normal.
+      }
+    });
+  });
 }
 
 const WINDOW_PATTERN = /^(\d+)([smhd])$/;
@@ -37,22 +67,16 @@ function windowLabel(bucket: Bucket): string {
 }
 
 export async function loadAntigravity(): Promise<SourceResult> {
-  let stdout: string;
+  let groups: Group[];
   try {
-    ({ stdout } = await execFileAsync("agy", ["usage", "--json"], { timeout: 20_000, windowsHide: true, maxBuffer: 4 << 20 }));
+    groups = await queryUsage();
   } catch (error) {
+    if (error instanceof SyntaxError) return failure("agy usage 返回的数据格式异常");
     return failure(
       (error as NodeJS.ErrnoException).code === "ENOENT"
         ? "未找到 agy 命令，请先安装 Antigravity CLI 并加入 PATH"
         : "agy usage 执行失败，请检查网络或登录状态后刷新",
     );
-  }
-  let groups: Array<{ name?: string; buckets?: Bucket[] }>;
-  try {
-    const data = JSON.parse(stdout) as { command?: { data?: { groups?: typeof groups } } };
-    groups = data.command?.data?.groups ?? [];
-  } catch {
-    return failure("agy usage 返回的数据格式异常");
   }
   const items: UsageItem[] = [];
   for (const group of groups) {

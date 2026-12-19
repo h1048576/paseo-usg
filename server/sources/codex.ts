@@ -1,11 +1,46 @@
+import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { Agent, get } from "node:https";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { json } from "node:stream/consumers";
 import type { SourceResult } from "../../shared/rpc.js";
-import { failure, fetchWithTimeout, formatLocal, rowsFromItems, type UsageItem } from "./common.js";
+import { failure, formatLocal, rowsFromItems, type UsageItem } from "./common.js";
 
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const TAIL_BYTES = 2 << 20;
+
+// Desktop Paseo may not inherit the terminal's proxy variables. Ask Windows
+// for the route to this URL only, including its bypass rules. No token is passed.
+function windowsProxy(): Promise<string> {
+  const exe = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = `$u=[uri]'${USAGE_URL}'; $p=[Net.WebRequest]::GetSystemWebProxy().GetProxy($u); if ($p -ne $u) { $p.GetLeftPart([UriPartial]::Authority) }`;
+  return new Promise((resolve) => {
+    execFile(exe, ["-NoProfile", "-NonInteractive", "-Command", script], {
+      windowsHide: true, timeout: 2_000,
+    }, (error, stdout) => resolve(error ? "" : stdout.trim()));
+  });
+}
+
+let route: { agent: Agent; expires: number } | undefined;
+
+async function codexAgent(): Promise<Agent> {
+  if (route && route.expires > Date.now()) return route.agent;
+  const proxyEnv = {
+    HTTPS_PROXY: process.env.https_proxy || process.env.HTTPS_PROXY,
+    NO_PROXY: process.env.no_proxy || process.env.NO_PROXY,
+  };
+  if (process.platform === "win32" && !proxyEnv.HTTPS_PROXY) {
+    const proxy = await windowsProxy();
+    if (proxy) proxyEnv.HTTPS_PROXY = proxy;
+  }
+  // Scope the route to this provider. Older versions of Node ignore proxyEnv.
+  const options = { keepAlive: true, timeout: 10_000, proxyEnv };
+  const agent = new Agent(options);
+  route = { agent, expires: Date.now() + 5 * 60_000 };
+  return agent;
+}
 
 interface Auth {
   accessToken: string;
@@ -68,29 +103,39 @@ function itemsOf(windows: Array<Window | null | undefined>, suffix: string): Usa
 
 const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
-async function fetchUsage(auth: Auth): Promise<{ items: UsageItem[] } | { message: string }> {
-  let response: Response;
-  try {
-    response = await fetchWithTimeout(
-      USAGE_URL,
-      {
-        headers: {
-          Authorization: `Bearer ${auth.accessToken}`,
-          "User-Agent": "codex-cli",
-          ...(auth.accountId ? { "chatgpt-account-id": auth.accountId } : {}),
-        },
+async function requestUsage(auth: Auth): Promise<IncomingMessage> {
+  const agent = await codexAgent();
+  return new Promise((resolve, reject) => {
+    get(USAGE_URL, {
+      agent,
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        Authorization: `Bearer ${auth.accessToken}`,
+        "User-Agent": "codex-cli",
+        ...(auth.accountId ? { "chatgpt-account-id": auth.accountId } : {}),
       },
-      10_000,
-    );
+    }, resolve).on("error", reject);
+  });
+}
+
+async function fetchUsage(auth: Auth): Promise<{ items: UsageItem[] } | { message: string }> {
+  let response;
+  try {
+    response = await requestUsage(auth);
   } catch {
+    route = undefined;
     return { message: "Codex 用量查询失败，请检查网络" };
   }
-  if (response.status === 401 || response.status === 403) return { message: "Codex 登录已失效，请打开一次 Codex 后刷新" };
-  if (!response.ok) return { message: `Codex 用量查询失败（HTTP ${response.status}）` };
+  const status = response.statusCode ?? 0;
+  if (status < 200 || status >= 300) {
+    response.resume();
+    if (status === 401 || status === 403) return { message: "Codex 登录已失效，请打开一次 Codex 后刷新" };
+    return { message: `Codex 用量查询失败（HTTP ${status}）` };
+  }
   type Raw = { used_percent?: unknown; limit_window_seconds?: unknown; reset_at?: unknown } | null | undefined;
   let rateLimit: { primary_window?: Raw; secondary_window?: Raw } | undefined;
   try {
-    rateLimit = ((await response.json()) as { rate_limit?: typeof rateLimit }).rate_limit;
+    rateLimit = ((await json(response)) as { rate_limit?: typeof rateLimit }).rate_limit;
   } catch {
     rateLimit = undefined;
   }
@@ -200,17 +245,19 @@ async function readSessionUsage(home: string): Promise<UsageItem[]> {
   return [];
 }
 
+let sessionRequest: Promise<SourceResult | null> | undefined;
+
+export function loadCodexSession(): Promise<SourceResult | null> {
+  // An initial preview and an immediate fallback can need the same disk scan.
+  return sessionRequest ??= readSessionUsage(codexHome())
+    .then((items) => items.length ? { error: "", rows: rowsFromItems(items) } : null)
+    .catch(() => null)
+    .finally(() => { sessionRequest = undefined; });
+}
+
 export async function loadCodex(): Promise<SourceResult> {
-  const home = codexHome();
-  const auth = await readAuth(home);
-  let message = "";
-  if ("auth" in auth) {
-    const result = await fetchUsage(auth.auth);
-    if ("items" in result) return { error: "", rows: rowsFromItems(result.items) };
-    message = result.message;
-  } else {
-    message = auth.message;
-  }
-  const items = await readSessionUsage(home);
-  return items.length > 0 ? { error: "", rows: rowsFromItems(items) } : failure(message);
+  const auth = await readAuth(codexHome());
+  const result = "auth" in auth ? await fetchUsage(auth.auth) : auth;
+  if ("items" in result) return { error: "", rows: rowsFromItems(result.items) };
+  return (await loadCodexSession()) ?? failure(result.message);
 }

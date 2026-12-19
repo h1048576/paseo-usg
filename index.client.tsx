@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView, SettingsCard, SettingsRow, SettingsSection, SidebarRow } from "@getpaseo/plugin/client/ui";
-import { SOURCES, usageRpc, type SourceId, type SourceResult, type UsageRow } from "./shared/rpc.js";
+import { SOURCES, codexPreviewRpc, usageRpc, type SourceId, type SourceResult, type UsageRow } from "./shared/rpc.js";
 
 const SCREEN_ID = "usage";
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
@@ -21,12 +21,17 @@ interface SourceState {
   error: string;
 }
 
-const initialStates = (): Record<SourceId, SourceState> => ({
-  codex: { data: null, loading: false, error: "" },
-  droid: { data: null, loading: false, error: "" },
-  antigravity: { data: null, loading: false, error: "" },
-  workbuddy: { data: null, loading: false, error: "" },
-});
+type RecentUsage = Map<SourceId, { data: SourceResult; expires: number }>;
+
+function initialStates(recent: RecentUsage) {
+  const states = {} as Record<SourceId, SourceState>;
+  const now = Date.now();
+  for (const source of SOURCES) {
+    const entry = recent.get(source);
+    states[source] = { data: entry && entry.expires > now ? entry.data : null, loading: true, error: "" };
+  }
+  return states;
+}
 
 /** Same window as deck: weekdays, 08:00-22:00. */
 function canAutoRefresh(date: Date): boolean {
@@ -34,12 +39,13 @@ function canAutoRefresh(date: Date): boolean {
   return day !== 0 && day !== 6 && date.getHours() >= 8 && date.getHours() < 22;
 }
 
-function useUsage() {
+function useUsage(recent: RecentUsage) {
   const call = useRpc(usageRpc);
+  const preview = useRpc(codexPreviewRpc);
   const callRef = useRef(call);
   callRef.current = call;
   const busy = useRef<Record<string, boolean>>({});
-  const [states, setStates] = useState(initialStates);
+  const [states, setStates] = useState(() => initialStates(recent));
 
   const patch = useCallback((source: SourceId, next: Partial<SourceState>) => {
     setStates((current) => ({ ...current, [source]: { ...current[source], ...next } }));
@@ -49,17 +55,22 @@ function useUsage() {
     async (source: SourceId) => {
       if (busy.current[source]) return;
       busy.current[source] = true;
-      patch(source, { loading: true });
+      setStates((current) => current[source].loading ? current : {
+        ...current, [source]: { ...current[source], loading: true },
+      });
       try {
         const data = await callRef.current({ source });
+        if (data.error || !data.rows.length) recent.delete(source);
+        else recent.set(source, { data, expires: Date.now() + REFRESH_INTERVAL_MS });
         patch(source, { data, error: data.error, loading: false });
       } catch {
+        recent.delete(source);
         patch(source, { error: "请求失败，请稍后重试", loading: false });
       } finally {
         busy.current[source] = false;
       }
     },
-    [patch],
+    [patch, recent],
   );
 
   const loadAll = useCallback(() => SOURCES.forEach(load), [load]);
@@ -71,6 +82,20 @@ function useUsage() {
     }, REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [loadAll]);
+
+  const needsPreview = states.codex.loading && !states.codex.data && !states.codex.error;
+  useEffect(() => {
+    if (!needsPreview) return;
+    let active = true;
+    void preview({}).then((data) => {
+      if (!active || !data) return;
+      // A late disk read must never overwrite the live result.
+      setStates((current) => current.codex.loading && !current.codex.data
+        ? { ...current, codex: { ...current.codex, data } }
+        : current);
+    }).catch(() => {}); // The main request owns errors.
+    return () => { active = false; };
+  }, [needsPreview, preview]);
 
   return { states, load, loadAll };
 }
@@ -138,9 +163,9 @@ const SourceSection = memo(function SourceSection(props: { colors: Colors; sourc
   );
 });
 
-function UsageScreen(props: PluginScreenProps) {
+function UsageScreen(props: PluginScreenProps & { recent: RecentUsage }) {
   const { colors } = props.theme;
-  const { states, load, loadAll } = useUsage();
+  const { states, load, loadAll } = useUsage(props.recent);
   const loading = SOURCES.some((source) => states[source].loading);
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 16, width: "100%", maxWidth: 720, alignSelf: "center" }}>
@@ -166,7 +191,13 @@ function UsageSidebarItem(props: PluginSidebarItemProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  const removeScreen = client.addScreen({ id: SCREEN_ID, title: "用量", Component: UsageScreen });
+  // Scoped to this host's plugin instance. Reopening always revalidates all sources.
+  const recent: RecentUsage = new Map();
+  const removeScreen = client.addScreen({
+    id: SCREEN_ID,
+    title: "用量",
+    Component: (props) => <UsageScreen {...props} recent={recent} />,
+  });
   const removeItem = client.addSidebarHeaderItem({ id: "paseo-usg", title: "用量", Component: UsageSidebarItem });
   return () => {
     removeItem();

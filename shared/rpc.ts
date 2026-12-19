@@ -26,3 +26,9 @@ export const usageRpc = defineRpc({
   input: z.object({ source: z.enum(SOURCES) }),
   output: resultSchema,
 });
+
+export const codexPreviewRpc = defineRpc({
+  name: "paseo-usg.codex-preview",
+  input: z.object({}),
+  output: resultSchema.nullable(),
+});
